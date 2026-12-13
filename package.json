@@ -1,0 +1,16 @@
+{
+  "name": "chalk-monitor",
+  "private": true,
+  "scripts": {
+    "build": "esbuild static/app.js --bundle --format=esm --minify --legal-comments=linked --outfile=static/build/app.js"
+  },
+  "dependencies": {
+    "@a2ui/lit": "0.17.1",
+    "@a2ui/web_core": "0.18.0",
+    "lit": "3.3.3",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "esbuild": "0.27.3"
+  }
+}

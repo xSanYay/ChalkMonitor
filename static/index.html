@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <title>Chalk Monitor - $mode Mode</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="module" src="/static/build/app.js"></script>
+</head>
+<body data-mode="$mode">
+  <div class="app-shell">
+    <header class="top-bar">
+      <div class="top-bar-inner">
+        <div class="brand-group">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>
+          </span>
+          <h1 class="app-heading">Chalk Monitor - $mode Mode</h1>
+          <a class="dashboard-link" href="/">Dashboard</a>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-wrap">
+      <!-- Classroom lesson surface -->
+      <section id="chart-panel" class="ui-card chart-panel" aria-label="Classroom chart">
+        <div class="chart-header">
+          <div class="chart-title-group">
+            <h2 id="chart-title" class="chart-title">Whiteboard</h2>
+          </div>
+        </div>
+
+        <div id="chart-canvas" class="chart-canvas" data-bg="grid">
+          <p id="chart-empty" class="chart-empty" data-prompt="$prompt">$prompt</p>
+          <div id="chart-surface"></div>
+        </div>
+      </section>
+
+      <!-- Bottom ~40%: $mode conversation & controls -->
+      <section id="chat-panel" class="ui-card chat-panel" aria-label="$mode conversation">
+        <div id="transcript" class="transcript" role="log" aria-live="polite"></div>
+
+        <div id="code-wrap" class="code-field" hidden>
+          <label for="code" class="field-label">Voice access code</label>
+          <input type="password" id="code" class="ui-input" autocomplete="off">
+        </div>
+
+        <form id="ask-form" class="composer">
+          <label for="question-input" class="sr-only">Your question</label>
+          <div class="input-group">
+            <input type="text" id="question-input" class="ui-input" placeholder="$placeholder" autocomplete="off" maxlength="2000">
+            <button type="submit" id="send-btn" class="ui-btn ui-btn-primary" disabled>Ask</button>
+          </div>
+
+          <div class="toolbar">
+            <button type="button" id="mic" class="mic-btn" disabled aria-pressed="false" aria-label="Speak">
+              <span class="mic-rings" aria-hidden="true"></span>
+              <span class="mic-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+              </span>
+              <span class="mic-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+              <span class="mic-label">Speak</span>
+            </button>
+
+            <button type="button" id="fresh" class="ui-btn ui-btn-ghost">Start fresh</button>
+          </div>
+        </form>
+
+        <p id="status" role="status" class="status-text">Checking Gemini Live configuration…</p>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
