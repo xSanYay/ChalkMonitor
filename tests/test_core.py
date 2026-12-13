@@ -1,6 +1,7 @@
 """Tests for backend selection, safeguards, and UI contract without live Google calls."""
 import os
 import unittest
+from tempfile import TemporaryDirectory
 from pathlib import Path
 from unittest.mock import patch
 
@@ -103,19 +104,38 @@ class BackendSelectionTests(unittest.TestCase):
             self.assertEqual(res.status, "unconfigured")
             self.assertIsNone(res.backend)
 
-    def test_safeguards_origin_and_voice_code(self):
-        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-dev-key"}, clear=True), patch.object(chalk, "DEMO_CODE", "secret-code"):
-            with TestClient(chalk.app) as client:
-                self.assertEqual(client.get("/healthz").json(), {"ok": True})
-                with client.websocket_connect("/ws/voice") as ws:
-                    ws.send_json({"code": "wrong"})
-                    self.assertIn("incorrect", ws.receive_json()["message"])
+    def test_safeguards_origin(self):
+        from starlette.websockets import WebSocketDisconnect
 
-                from starlette.websockets import WebSocketDisconnect
-                with self.assertRaises(WebSocketDisconnect) as ctx:
-                    with client.websocket_connect("/ws/voice", headers={"Origin": "https://evil.example"}) as ws:
-                        ws.receive_json()
-                self.assertEqual(ctx.exception.code, 1008)
+        with TestClient(chalk.app) as client:
+            self.assertEqual(client.get("/healthz").json(), {"ok": True})
+            with self.assertRaises(WebSocketDisconnect) as ctx:
+                with client.websocket_connect("/ws/voice", headers={"Origin": "https://evil.example"}) as ws:
+                    ws.receive_json()
+            self.assertEqual(ctx.exception.code, 1008)
+
+    def test_total_quota_is_shared_across_modes_and_connections(self):
+        with TemporaryDirectory() as folder, patch.dict(os.environ, {
+            "GEMINI_API_KEY": "synthetic-test-only",
+            "CHALK_QUOTA_DB": str(Path(folder) / "quota.sqlite3"),
+        }, clear=True):
+            for _ in range(chalk.SESSION_CAP):
+                self.assertTrue(chalk.reserve_session())
+            with TestClient(chalk.app) as client, patch("google.genai.Client") as provider:
+                self.assertEqual(client.get("/api/config").json()["voice_session_cap"], 25)
+                for path in ("/ws/voice", "/ws/student"):
+                    with client.websocket_connect(path) as ws:
+                        ws.send_json({})
+                        self.assertEqual(ws.receive_json()["message"], "The demo has used all 25 voice sessions.")
+                provider.assert_not_called()
+
+    def test_cloud_run_requires_durable_quota_storage(self):
+        env = {"K_SERVICE": "chalk-monitor", "GEMINI_API_KEY": "synthetic-test-only"}
+        with patch.dict(os.environ, env, clear=True), TestClient(chalk.app) as client:
+            self.assertEqual(client.get("/api/config").json()["status"], "quota_unconfigured")
+            with client.websocket_connect("/ws/student") as ws:
+                ws.send_json({})
+                self.assertIn("temporarily unavailable", ws.receive_json()["message"])
 
     def test_ui_contract_single_screen_and_mic_denied_typing(self):
         root = Path(__file__).resolve().parent.parent

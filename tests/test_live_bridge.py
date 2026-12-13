@@ -117,6 +117,11 @@ class FailingLiveSession:
 
 
 class LiveBridgeTest(unittest.TestCase):
+    def setUp(self):
+        quota = patch.object(app, "reserve_session", return_value=True)
+        quota.start()
+        self.addCleanup(quota.stop)
+
     def test_typed_spoken_followups_and_unrelated_topics_stay_on_selected_backend(self):
         fake = FakeLiveSession()
         env = {"GEMINI_BACKEND": "developer", "GEMINI_API_KEY": "synthetic-test-only"}
@@ -239,6 +244,25 @@ class LiveBridgeTest(unittest.TestCase):
                     ws.send_json({})
                     self.assertEqual(ws.receive_json()["type"], "ready")
                     self.assertEqual(fake.system_instruction, prompt)
+
+    def test_diagram_compiles_dynamic_nodes_and_rejects_unknown_link_targets(self):
+        diagram = {
+            "kind": "diagram",
+            "label": "ಮೊಳಕೆ",
+            "nodes": [
+                {"id": "seed", "x": 15, "y": 50, "label": "ಬೀಜ", "shape": "circle"},
+                {"id": "sprout", "x": 85, "y": 50, "label": "ಸಸಿ"},
+            ],
+            "links": [{"from": "seed", "to": "sprout", "style": "arrow"}],
+        }
+        _, _, _, _, frames = app.compile_surface({"title": "ಮೊಳಕೆ", "blocks": [diagram]})
+        node = frames[-1]["updateComponents"]["components"][1]
+        self.assertEqual(node["component"], "ConceptDiagram")
+        self.assertEqual(node["nodes"][1]["label"], "ಸಸಿ")
+        self.assertEqual(node["links"][0]["style"], "arrow")
+        diagram["links"][0]["to"] = "missing"
+        with self.assertRaisesRegex(ValueError, "connect two diagram nodes"):
+            app.compile_surface({"title": "ಮೊಳಕೆ", "blocks": [diagram]})
 
     def test_vertex_backend_initializes_vertex_client(self):
         fake = FakeLiveSession()

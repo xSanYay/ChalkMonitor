@@ -65,7 +65,7 @@ class ConceptDiagram extends A2uiLitElement {
   api = api;
   static styles = css`
     :host { display: block; border: 1px solid #dce3eb; border-radius: .85rem; background: #fcfdff; }
-    svg { display: block; width: 100%; max-height: 20rem; }
+    svg { display: block; width: 100%; max-height: 16rem; }
     text { fill: #17212d; text-anchor: middle; font-weight: 650; }
     line, path { stroke-linecap: round; stroke-linejoin: round; }
     line, path:not(g[fill] path) { stroke: #536477; stroke-width: 2.5; fill: none; }

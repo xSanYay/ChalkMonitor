@@ -1,0 +1,14 @@
+**
+!Dockerfile
+!package.json
+!package-lock.json
+!requirements.txt
+!app.py
+!lesson_ui.py
+!voice_quota.py
+!frontend/
+!frontend/*.js
+!static/
+!static/*.html
+!static/*.css
+!static/*.js

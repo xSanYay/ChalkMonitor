@@ -108,6 +108,15 @@ function renderLesson({ title, messages }) {
     chartEmptyEl.hidden = true;
     chartCanvasEl.classList.add("has-lesson");
     chartCanvasEl.scrollTop = 0;
+    clearTimeout(turnTimeout);
+    if (!recording) {
+      const ready = () => {
+        setControlsBusy(false);
+        setStatus("Lesson ready. Ask a follow-up question.");
+      };
+      if (busy) turnTimeout = setTimeout(ready, 18000);
+      else ready();
+    }
   } catch (error) {
     clearChart();
     chartEmptyEl.textContent = "This classroom lesson could not be displayed.";
@@ -179,7 +188,7 @@ async function ensureSession() {
     }, 14000);
 
     ws.onopen = () => {
-      ws.send(JSON.stringify({ code: $("code").value }));
+      ws.send("{}");
     };
 
     ws.onmessage = ({ data }) => {
@@ -370,7 +379,6 @@ window.addEventListener("pagehide", () => resetSession());
     const r = await fetch("/api/config", { cache: "no-store" });
     cfg = await r.json();
     if (cfg.voice_configured) {
-      $("code-wrap").hidden = !cfg.voice_code_required;
       setControlsBusy(false);
       setStatus("Ready. Type a question or tap Speak.", false);
     } else {

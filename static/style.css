@@ -82,6 +82,20 @@ body {
   letter-spacing: -0.02em;
 }
 
+.demo-dashboard-link {
+  flex-shrink: 0;
+  padding: .35rem .65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: inherit;
+  font-size: .8rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.demo-dashboard-link:hover { background: var(--accent); }
+.demo-dashboard-link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
 .main-wrap {
   width: min(1000px, calc(100% - 32px));
   margin: 12px auto;
@@ -254,18 +268,6 @@ body {
   color: var(--muted-foreground);
   text-transform: uppercase;
   letter-spacing: 0.06em;
-}
-
-.code-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-.field-label {
-  font-size: 0.8rem;
-  font-weight: 500;
 }
 
 .composer {
@@ -451,20 +453,79 @@ body {
   .chat { max-width: 96%; }
 }
 
-.mode-dashboard {
-  width: min(100% - 2rem, 40rem);
-  margin: clamp(2rem, 14vh, 8rem) auto 2rem;
+.dashboard-body {
+  min-height: 100dvh;
+  background: radial-gradient(ellipse at 50% -10%, #e8eef7, transparent 65%), var(--background);
 }
-.mode-dashboard h1 { margin: 0 0 1.25rem; }
-.mode-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; }
-.mode-card { display: grid; gap: .4rem; padding: 1.2rem; color: inherit; text-decoration: none; }
-.mode-card strong { font-size: 1.2rem; }
-.mode-card span { color: var(--muted-foreground); }
-.mode-card:hover, .mode-card:focus-visible { border-color: currentColor; }
-.dashboard-link { margin-inline-start: .4rem; color: inherit; font-size: .82rem; }
+.mode-top-bar .top-bar-inner {
+  width: min(100% - 2.5rem, 54rem);
+  min-height: 64px;
+}
+.mode-dashboard {
+  width: min(100% - 2.5rem, 54rem);
+  margin: clamp(2.75rem, 13vh, 7.5rem) auto 2rem;
+}
+.mode-dashboard h1 {
+  margin: 0 0 clamp(1.35rem, 4vw, 2rem);
+  font-size: clamp(2.1rem, 5.5vw, 3.65rem);
+  letter-spacing: -.065em;
+  line-height: 1.06;
+}
+.mode-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .9rem;
+}
+.mode-card {
+  --card-inset: clamp(1.1rem, 3.2vw, 1.65rem);
+  display: flex;
+  flex-direction: column;
+  gap: 1.3rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--card);
+  color: var(--card-foreground);
+  text-decoration: none;
+  box-shadow: 0 2px 4px rgb(15 23 42 / .05);
+  transition: border-color .15s, box-shadow .15s;
+}
+.mode-card-teacher { --mode-tint: #e9edff; --mode-ink: #373e8a; }
+.mode-card-student { --mode-tint: #dff4ea; --mode-ink: #126146; }
+.mode-card:hover { border-color: var(--mode-ink); box-shadow: 0 8px 24px rgb(15 23 42 / .09); }
+.mode-card:focus-visible { outline: 2px solid var(--mode-ink); outline-offset: 4px; }
+.mode-card [data-slot="card-header"] { display: grid; gap: .55rem; padding: var(--card-inset) var(--card-inset) 0; }
+.mode-icon {
+  display: grid;
+  place-items: center;
+  width: 3.35rem;
+  aspect-ratio: 1;
+  margin-bottom: .55rem;
+  border-radius: .85rem;
+  background: var(--mode-tint);
+  color: var(--mode-ink);
+}
+.mode-icon svg { width: 1.65rem; height: 1.65rem; }
+.mode-card [data-slot="card-title"] { margin: 0; font-size: 1.5rem; letter-spacing: -.035em; }
+.mode-card [data-slot="card-description"] { margin: 0; max-width: 31ch; color: var(--muted-foreground); }
+.mode-card [data-slot="card-footer"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .6rem;
+  margin-top: auto;
+  padding: .85rem var(--card-inset);
+  border-top: 1px solid var(--border);
+  color: var(--mode-ink);
+  font-size: .9rem;
+  font-weight: 650;
+}
+.mode-card [data-slot="card-footer"] span { font-size: 1.2rem; line-height: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .mode-card { transition: none; }
+}
 body[data-mode="Student"] .transcript:empty::before {
   content: "Ask a question, like why one half is bigger than one quarter.";
 }
-@media (max-width: 430px) {
+@media (max-width: 560px) {
   .mode-options { grid-template-columns: 1fr; }
 }

@@ -5,7 +5,6 @@ import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from secrets import compare_digest
 from string import Template
 from typing import Literal
 
@@ -14,6 +13,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from lesson_ui import TOOLS, compile_surface
+from voice_quota import SESSION_CAP, reserve_session
 
 app = FastAPI(title="Chalk Monitor")
 ROOT = Path(__file__).parent
@@ -25,12 +25,10 @@ log = logging.getLogger(__name__)
 DEFAULT_MODEL = "gemini-3.8-live"
 VOICE_NAME = os.getenv("CHALK_VOICE_NAME", "Sulafat")
 AUTO_VAD = os.getenv("CHALK_AUTO_VAD", "1") == "1"
-DEMO_CODE = os.getenv("CHALK_VOICE_CODE", "")
 VOICE_LIMIT = max(1, min(5, int(os.getenv("CHALK_VOICE_CONCURRENCY", "2"))))
 VOICE_SECONDS = max(30, min(300, int(os.getenv("CHALK_VOICE_SECONDS", "180"))))
 
 active = 0
-start_times: list[float] = []
 limit_lock = asyncio.Lock()
 
 DIAGRAM_GUIDANCE = (
@@ -227,13 +225,14 @@ def healthz():
 @app.get("/api/config")
 def config():
     res = resolve_backend()
+    quota_missing = bool(os.getenv("K_SERVICE") and not os.getenv("CHALK_QUOTA_BUCKET", "").strip())
     return {
-        "voice_configured": res.status == "ready",
+        "voice_configured": res.status == "ready" and not quota_missing,
         "backend": res.backend,
         "model": get_model(),
-        "status": res.status,
-        "message": res.message,
-        "voice_code_required": bool(DEMO_CODE),
+        "status": "quota_unconfigured" if quota_missing else res.status,
+        "message": "Demo voice sessions are unavailable until storage is configured." if quota_missing else res.message,
+        "voice_session_cap": SESSION_CAP,
         "voice_seconds": VOICE_SECONDS,
         "auto_vad": AUTO_VAD,
     }
@@ -265,20 +264,23 @@ async def voice(ws: WebSocket):
         await ws.close(code=1008)
         return
 
-    if DEMO_CODE and not compare_digest(str(hello.get("code", "")).encode(), DEMO_CODE.encode()):
-        await ws.send_json({"type": "error", "message": "The voice access code is incorrect."})
-        await ws.close(code=1008)
-        return
-
     async with limit_lock:
-        now = time.monotonic()
-        start_times[:] = [ts for ts in start_times if now - ts < 3600]
-        if active >= VOICE_LIMIT or len(start_times) >= 25:
-            await ws.send_json({"type": "error", "message": "Voice is busy or at the hourly limit. Please try again shortly."})
+        if active >= VOICE_LIMIT:
+            await ws.send_json({"type": "error", "message": "Voice is busy. Please try again shortly."})
+            await ws.close(code=1013)
+            return
+        try:
+            reserved = await asyncio.to_thread(reserve_session)
+        except Exception as error:
+            log.warning("Could not reserve a voice session (%s)", type(error).__name__)
+            await ws.send_json({"type": "error", "message": "Demo voice sessions are temporarily unavailable."})
+            await ws.close(code=1013)
+            return
+        if not reserved:
+            await ws.send_json({"type": "error", "message": f"The demo has used all {SESSION_CAP} voice sessions."})
             await ws.close(code=1013)
             return
         active += 1
-        start_times.append(now)
 
     model = get_model()
     try:
