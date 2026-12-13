@@ -4,12 +4,13 @@ import logging
 import os
 import time
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from string import Template
 from typing import Literal
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from lesson_ui import TOOLS, compile_surface
@@ -25,11 +26,18 @@ DEFAULT_MODEL = "gemini-3.8-live"
 VOICE_NAME = os.getenv("CHALK_VOICE_NAME", "Sulafat")
 AUTO_VAD = os.getenv("CHALK_AUTO_VAD", "1") == "1"
 SESSION_CAP = 25
-VOICE_LIMIT = max(1, min(5, int(os.getenv("CHALK_VOICE_CONCURRENCY", "2"))))
+CONCURRENT_SESSION_CAP = 4
+QUESTION_WORD_CAP = 1000
+MANUAL_MIC_SECONDS = 35
+MANUAL_MIC_BYTES = MANUAL_MIC_SECONDS * 16_000 * 2
 VOICE_SECONDS = max(30, min(300, int(os.getenv("CHALK_VOICE_SECONDS", "180"))))
+DEMO_DEADLINE = datetime(2026, 12, 21, tzinfo=timezone(timedelta(hours=5, minutes=30), "IST"))
+DEMO_CONTACT = "iknowsanjay@gmail.com"
+DEMO_CLOSED_MESSAGE = f"Sorry, the demo link was closed for safety. Please ping {DEMO_CONTACT}."
 
-active = 0
+
 sessions_started = 0
+active_sessions = 0
 limit_lock = asyncio.Lock()
 
 DIAGRAM_GUIDANCE = (
@@ -93,7 +101,7 @@ STUDENT_SYSTEM_PROMPT = (
 @dataclass(frozen=True)
 class BackendResolution:
     backend: Literal["developer", "vertex"] | None
-    status: Literal["ready", "ambiguous", "unconfigured", "invalid_backend"]
+    status: Literal["ready", "ambiguous", "unconfigured", "invalid_backend", "demo_closed"]
     message: str = ""
     api_key: str = ""
     project: str = ""
@@ -196,14 +204,32 @@ async def log_visitors(request: Request, call_next):
     return response
 
 
+def demo_seconds_remaining():
+    return (DEMO_DEADLINE - datetime.now(timezone.utc)).total_seconds()
+
+
 @app.get("/")
 def dashboard():
-    return FileResponse(ROOT / "static" / "dashboard.html")
+    closed = demo_seconds_remaining() <= 0
+    last_day = DEMO_DEADLINE - timedelta(seconds=1)
+    template = Template((ROOT / "static" / "dashboard.html").read_text(encoding="utf-8"))
+    return HTMLResponse(template.substitute(
+        open_hidden="hidden" if closed else "",
+        closed_hidden="" if closed else "hidden",
+        last_day=last_day.strftime("%A, %d %B %Y"),
+        deadline=DEMO_DEADLINE.isoformat(),
+        contact=DEMO_CONTACT,
+    ), headers={"Cache-Control": "no-store"})
 
 
 def lesson_page(mode, prompt, placeholder):
+    if demo_seconds_remaining() <= 0:
+        return dashboard()
     template = Template((ROOT / "static" / "index.html").read_text(encoding="utf-8"))
-    return HTMLResponse(template.substitute(mode=mode, prompt=prompt, placeholder=placeholder))
+    return HTMLResponse(
+        template.substitute(mode=mode, prompt=prompt, placeholder=placeholder),
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/teacher")
@@ -225,7 +251,10 @@ def healthz():
 
 @app.get("/api/config")
 def config():
-    res = resolve_backend()
+    res = (
+        BackendResolution(None, "demo_closed", DEMO_CLOSED_MESSAGE)
+        if demo_seconds_remaining() <= 0 else resolve_backend()
+    )
     return {
         "voice_configured": res.status == "ready",
         "backend": res.backend,
@@ -233,7 +262,11 @@ def config():
         "status": res.status,
         "message": res.message,
         "voice_session_cap": SESSION_CAP,
+        "concurrent_session_cap": CONCURRENT_SESSION_CAP,
         "voice_seconds": VOICE_SECONDS,
+        "demo_expires_at": DEMO_DEADLINE.isoformat(),
+        "question_word_cap": QUESTION_WORD_CAP,
+        "manual_mic_seconds": MANUAL_MIC_SECONDS,
         "auto_vad": AUTO_VAD,
     }
 
@@ -241,7 +274,7 @@ def config():
 @app.websocket("/ws/voice")
 @app.websocket("/ws/student")
 async def voice(ws: WebSocket):
-    global active, sessions_started
+    global sessions_started, active_sessions
     student = ws.url.path.endswith("/student")
     await ws.accept()
     origin = ws.headers.get("origin")
@@ -258,6 +291,11 @@ async def voice(ws: WebSocket):
         await ws.close(code=1008)
         return
 
+    if demo_seconds_remaining() <= 0:
+        await ws.send_json({"type": "demo-closed", "message": DEMO_CLOSED_MESSAGE})
+        await ws.close(code=1008)
+        return
+
     res = resolve_backend()
     if res.status != "ready":
         await ws.send_json({"type": "error", "message": res.message})
@@ -265,19 +303,22 @@ async def voice(ws: WebSocket):
         return
 
     async with limit_lock:
-        if active >= VOICE_LIMIT:
-            await ws.send_json({"type": "error", "message": "Voice is busy. Please try again shortly."})
-            await ws.close(code=1013)
-            return
-        if sessions_started >= SESSION_CAP:
-            await ws.send_json({
-                "type": "error",
-                "message": f"All {SESSION_CAP} voice sessions for this demo instance have been used.",
-            })
-            await ws.close(code=1013)
-            return
-        sessions_started += 1
-        active += 1
+        remaining = demo_seconds_remaining()
+        if remaining <= 0:
+            limit_message = DEMO_CLOSED_MESSAGE
+        elif sessions_started >= SESSION_CAP:
+            limit_message = f"All {SESSION_CAP} voice sessions for this demo instance have been used. Please try again later."
+        elif active_sessions >= CONCURRENT_SESSION_CAP:
+            limit_message = f"All {CONCURRENT_SESSION_CAP} demo voice sessions are busy. Wait for a slot, then try again."
+        else:
+            limit_message = None
+            sessions_started += 1
+            active_sessions += 1
+
+    if limit_message:
+        await ws.send_json({"type": "demo-closed" if remaining <= 0 else "error", "message": limit_message})
+        await ws.close(code=1008 if remaining <= 0 else 1013)
+        return
 
     model = get_model()
     try:
@@ -320,7 +361,7 @@ async def voice(ws: WebSocket):
             tools=[{"function_declarations": declarations}],
         )
 
-        async with asyncio.timeout(VOICE_SECONDS):
+        async with asyncio.timeout(min(VOICE_SECONDS, demo_seconds_remaining())):
             async with client.aio.live.connect(model=model, config=live_config) as session:
                 log.info("Voice session connected backend=%s model=%s", res.backend, model)
                 await ws.send_json({"type": "ready", "backend": res.backend, "model": model, "auto_vad": AUTO_VAD})
@@ -339,11 +380,13 @@ async def voice(ws: WebSocket):
                         if msg["type"] == "websocket.disconnect":
                             return
                         b = msg.get("bytes")
-                        if b and recording and len(b) <= 16384 and (AUTO_VAD or sent_audio < 32_000 * 25):
-                            sent_audio += len(b)
-                            await session.send_realtime_input(
-                                audio=types.Blob(data=b, mime_type="audio/pcm;rate=16000")
-                            )
+                        if b and recording and len(b) <= 16384:
+                            frame = b if AUTO_VAD else b[:MANUAL_MIC_BYTES - sent_audio]
+                            if frame:
+                                sent_audio += len(frame)
+                                await session.send_realtime_input(
+                                    audio=types.Blob(data=frame, mime_type="audio/pcm;rate=16000")
+                                )
                             continue
                         text_frame = msg.get("text")
                         if not text_frame:
@@ -387,8 +430,14 @@ async def voice(ws: WebSocket):
                                         await session.send_realtime_input(text=user_text)
                                     continue
                             elif kind == "text" and not recording:
-                                user_text = str(payload.get("text") or "").strip()
-                                if not 1 <= len(user_text) <= 2000:
+                                user_text = payload.get("text")
+                                if not isinstance(user_text, str) or not (user_text := user_text.strip()):
+                                    continue
+                                if len(user_text.split(None, QUESTION_WORD_CAP)) > QUESTION_WORD_CAP:
+                                    await ws.send_json({
+                                        "type": "input-error",
+                                        "message": f"Demo limit: {QUESTION_WORD_CAP:,} words per typed question. Shorten your question and try again.",
+                                    })
                                     continue
                             else:
                                 continue
@@ -455,7 +504,10 @@ async def voice(ws: WebSocket):
                     await asyncio.gather(*tasks, return_exceptions=True)
     except TimeoutError:
         try:
-            await ws.send_json({"type": "error", "message": "Session time limit reached. Click Start fresh to begin a new session."})
+            if demo_seconds_remaining() <= 0:
+                await ws.send_json({"type": "demo-closed", "message": DEMO_CLOSED_MESSAGE})
+            else:
+                await ws.send_json({"type": "error", "message": f"This demo session reached its {VOICE_SECONDS}-second limit. Click Start fresh to begin a new session."})
         except (RuntimeError, WebSocketDisconnect):
             pass
     except WebSocketDisconnect:
@@ -471,7 +523,7 @@ async def voice(ws: WebSocket):
             pass
     finally:
         async with limit_lock:
-            active -= 1
+            active_sessions -= 1
         try:
             await ws.close()
         except (RuntimeError, WebSocketDisconnect):

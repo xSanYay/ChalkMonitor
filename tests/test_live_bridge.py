@@ -4,7 +4,7 @@ import asyncio
 import json
 import os
 import unittest
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -15,7 +15,8 @@ import app
 
 
 class FakeLiveSession:
-    def __init__(self):
+    def __init__(self, auto_vad=True):
+        self.auto_vad = auto_vad
         self.unread = asyncio.Queue()
         self.connect_calls = 0
         self.bytes_received = 0
@@ -30,7 +31,7 @@ class FakeLiveSession:
         self.tools_configured = config.tools
         self.system_instruction = config.system_instruction
         assert config.response_modalities == ["AUDIO"]
-        assert config.realtime_input_config.automatic_activity_detection.disabled is False
+        assert config.realtime_input_config.automatic_activity_detection.disabled is not self.auto_vad
         yield self
 
     async def send_realtime_input(self, *, audio=None, activity_start=None, activity_end=None, audio_stream_end=None):
@@ -121,6 +122,9 @@ class LiveBridgeTest(unittest.TestCase):
         quota = patch.object(app, "sessions_started", 0)
         quota.start()
         self.addCleanup(quota.stop)
+        demo = patch.object(app, "demo_seconds_remaining", return_value=3600)
+        demo.start()
+        self.addCleanup(demo.stop)
 
     def test_session_cap_is_shared_and_checked_before_gemini_connects(self):
         fake = FakeLiveSession()
@@ -138,6 +142,78 @@ class LiveBridgeTest(unittest.TestCase):
                     ws.send_json({})
                     self.assertIn("All 25 voice sessions", ws.receive_json()["message"])
             self.assertEqual(provider.call_count, app.SESSION_CAP)
+
+    def test_fifth_simultaneous_session_waits_without_using_a_slot(self):
+        fake = FakeLiveSession()
+        env = {"GEMINI_API_KEY": "synthetic-test-only"}
+        with patch.dict(os.environ, env, clear=True), patch(
+            "google.genai.Client", return_value=SimpleNamespace(aio=SimpleNamespace(live=fake))
+        ), TestClient(app.app) as client:
+            with ExitStack() as sessions:
+                for index in range(app.CONCURRENT_SESSION_CAP):
+                    path = "/ws/voice" if index % 2 == 0 else "/ws/student"
+                    ws = sessions.enter_context(client.websocket_connect(path))
+                    ws.send_json({})
+                    self.assertEqual(ws.receive_json()["type"], "ready")
+                with client.websocket_connect("/ws/student") as ws:
+                    ws.send_json({})
+                    self.assertIn("All 4 demo voice sessions are busy", ws.receive_json()["message"])
+                self.assertEqual(fake.connect_calls, 4)
+                self.assertEqual(app.sessions_started, 4)
+            with client.websocket_connect("/ws/student") as ws:
+                ws.send_json({})
+                self.assertEqual(ws.receive_json()["type"], "ready")
+
+    def test_demo_session_timeout_tells_user_to_start_fresh(self):
+        fake = FakeLiveSession()
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "synthetic-test-only"}, clear=True), patch(
+            "google.genai.Client", return_value=SimpleNamespace(aio=SimpleNamespace(live=fake))
+        ), patch.object(app, "VOICE_SECONDS", 0.05), TestClient(app.app) as client:
+            with client.websocket_connect("/ws/student") as ws:
+                ws.send_json({})
+                self.assertEqual(ws.receive_json()["type"], "ready")
+                self.assertIn("Click Start fresh", ws.receive_json()["message"])
+
+    def test_active_session_ends_when_the_demo_closes(self):
+        fake = FakeLiveSession()
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "synthetic-test-only"}, clear=True), patch(
+            "google.genai.Client", return_value=SimpleNamespace(aio=SimpleNamespace(live=fake))
+        ), patch.object(app, "demo_seconds_remaining", side_effect=[1, 1, 0.05, 0]), TestClient(app.app) as client:
+            with client.websocket_connect("/ws/student") as ws:
+                ws.send_json({})
+                self.assertEqual(ws.receive_json()["type"], "ready")
+                self.assertEqual(ws.receive_json()["type"], "demo-closed")
+
+    def test_word_limit_and_manual_audio_limit_keep_the_session_open(self):
+        fake = FakeLiveSession(auto_vad=False)
+        env = {"GEMINI_API_KEY": "synthetic-test-only"}
+        with patch.dict(os.environ, env, clear=True), patch.object(app, "AUTO_VAD", False), patch(
+            "google.genai.Client", return_value=SimpleNamespace(aio=SimpleNamespace(live=fake))
+        ), TestClient(app.app) as client, client.websocket_connect("/ws/student") as ws:
+            ws.send_json({})
+            self.assertEqual(ws.receive_json()["type"], "ready")
+            config = client.get("/api/config").json()
+            self.assertEqual(config["manual_mic_seconds"], 35)
+            self.assertEqual(config["question_word_cap"], 1000)
+
+            question = " ".join(["ಉದಾಹರಣೆ"] * 1000)
+            ws.send_json({"type": "text", "text": question + " extra"})
+            self.assertEqual(ws.receive_json()["type"], "input-error")
+            ws.send_json({"type": "text", "text": question})
+            self.assertEqual(ws.receive_json()["type"], "coach")
+            ws.receive_bytes()
+            self.assertEqual(ws.receive_json()["type"], "turn-complete")
+            self.assertEqual(fake.text_inputs, [question])
+
+            ws.send_text("start")
+            for _ in range(72):
+                ws.send_bytes(bytes(16_000))
+            ws.send_text("stop")
+            self.assertEqual(ws.receive_json()["type"], "learner")
+            self.assertEqual(ws.receive_json()["type"], "coach")
+            ws.receive_bytes()
+            self.assertEqual(ws.receive_json()["type"], "turn-complete")
+            self.assertEqual(fake.bytes_received, 35 * 32_000)
 
     def test_typed_spoken_followups_and_unrelated_topics_stay_on_selected_backend(self):
         fake = FakeLiveSession()

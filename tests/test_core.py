@@ -1,6 +1,7 @@
 """Tests for backend selection, safeguards, and UI contract without live Google calls."""
 import os
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -10,6 +11,11 @@ import app as chalk
 
 
 class BackendSelectionTests(unittest.TestCase):
+    def setUp(self):
+        demo = patch.object(chalk, "demo_seconds_remaining", return_value=3600)
+        demo.start()
+        self.addCleanup(demo.stop)
+
     def test_developer_only_auto_selects_developer(self):
         with patch.dict(os.environ, {"GEMINI_API_KEY": "test-dev-key"}, clear=True), patch.object(chalk, "has_adc", return_value=False):
             with TestClient(chalk.app) as client:
@@ -137,6 +143,38 @@ class BackendSelectionTests(unittest.TestCase):
         # Typing works when mic is denied
         self.assertIn("NotAllowedError", js)
         self.assertIn("You can still type your question below.", js)
+
+
+class DemoExpiryTests(unittest.TestCase):
+    def test_india_time_deadline_and_open_dashboard(self):
+        self.assertEqual(chalk.DEMO_DEADLINE.isoformat(), "2026-12-21T00:00:00+05:30")
+        with patch.object(chalk, "datetime", wraps=datetime) as clock, TestClient(chalk.app) as client:
+            clock.now.return_value = (chalk.DEMO_DEADLINE - timedelta(seconds=1)).astimezone(timezone.utc)
+            response = client.get("/")
+            self.assertIn("Sunday, 20 December 2026", response.text)
+            self.assertIn('class="demo-open" >', response.text)
+            self.assertIn("Teacher Mode", client.get("/teacher").text)
+            self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def test_closed_dashboard_and_websockets_at_the_deadline(self):
+        with patch.object(chalk, "datetime", wraps=datetime) as clock, patch.object(
+            chalk, "resolve_backend"
+        ) as backend, TestClient(chalk.app) as client:
+            clock.now.return_value = chalk.DEMO_DEADLINE.astimezone(timezone.utc)
+            for path in ("/", "/teacher", "/student"):
+                response = client.get(path)
+                self.assertIn('class="demo-open" hidden>', response.text)
+                self.assertIn("Sorry, the demo link was closed for safety.", response.text)
+                self.assertIn("mailto:iknowsanjay@gmail.com", response.text)
+                self.assertNotIn("ask-form", response.text)
+            config = client.get("/api/config").json()
+            self.assertFalse(config["voice_configured"])
+            self.assertEqual(config["status"], "demo_closed")
+            for path in ("/ws/voice", "/ws/student"):
+                with client.websocket_connect(path) as ws:
+                    ws.send_json({})
+                    self.assertEqual(ws.receive_json()["type"], "demo-closed")
+            backend.assert_not_called()
 
 
 if __name__ == "__main__":

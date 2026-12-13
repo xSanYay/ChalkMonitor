@@ -47,9 +47,12 @@ export GOOGLE_CLOUD_LOCATION="asia-south1"
 
 - `GEMINI_BACKEND`: `developer`, `vertex`, or `auto` (default). When `auto` or unset, the server selects a backend only if **exactly one** configuration is usable; if both are configured, it requires an explicit `GEMINI_BACKEND` choice so billing is predictable.
 - `GEMINI_LIVE_MODEL`: Defaults to `gemini-3.8-live`. Override with any Gemini Live model supported by your selected backend.
-- The demo allows **25 Gemini Live session starts per running server process**, shared by Teacher and Student. Follow-up questions in the same session do not count again. A Cloud Run restart or scale-to-zero resets the counter. Each instance has its own allowance, so this is a demo guardrail rather than a fixed budget.
+- The demo allows **25 Gemini Live session starts per running server process**, shared by Teacher and Student, with at most **4 active sessions at a time**. Follow-up questions in the same session do not count again. A slot is used when a new session starts, even if it disconnects early. A Cloud Run restart or scale-to-zero resets the counter. Each instance has its own allowance, so this is a demo guardrail rather than a fixed budget.
+- Typed questions are limited to **1,000 words**. Manual microphone mode allows **35 seconds per recording**. Automatic microphone mode uses the session timer.
 
 For source deployments, the Dockerfile builds the frontend. Pass `--clear-base-image` when switching an existing buildpack service to this Dockerfile.
+
+The jury demo is open through Sunday, 20 December 2026 (India time). At midnight into Monday, the dashboard shows the closure notice, and both direct lesson links and new voice sessions close as well.
 
 ## Tests
 

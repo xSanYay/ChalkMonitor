@@ -203,12 +203,18 @@ async function ensureSession() {
         clearTimeout(timer);
         clearChart();
         resolve();
+      } else if (msg.type === "demo-closed") {
+        location.replace("/");
       } else if (msg.type === "error") {
         clearTimeout(timer);
         clearTimeout(turnTimeout);
         resetSession();
         setStatus(msg.message || "Gemini Live error.", true);
         reject(new Error(msg.message || "Gemini Live error"));
+      } else if (msg.type === "input-error") {
+        clearTimeout(turnTimeout);
+        setControlsBusy(false);
+        setStatus(msg.message, true);
       } else if (msg.type === "a2ui") {
         renderLesson(msg);
       } else if (msg.type === "learner" || msg.type === "coach") {
@@ -273,7 +279,7 @@ async function ensureMic() {
   };
 }
 
-function micStop() {
+function micStop(limitReached = false) {
   if (!recording) return;
   clearTimeout(micTimeout);
   recording = false;
@@ -289,7 +295,9 @@ function micStop() {
     return;
   }
   setControlsBusy(true);
-  setStatus(framesSent ? "Chalk Monitor is answering…" : "Waiting for response…", false);
+  setStatus(limitReached
+    ? `The ${cfg.manual_mic_seconds}-second demo recording limit was reached. Finishing your question…`
+    : framesSent ? "Chalk Monitor is answering…" : "Waiting for response…");
   turnTimeout = setTimeout(() => {
     setControlsBusy(false);
     setStatus("No response received yet. Try again or Start fresh.", true);
@@ -322,7 +330,7 @@ async function toggleMic() {
     } else {
       micLabel.textContent = "Done speaking";
       setStatus("Listening… tap Done speaking when you finish.", false);
-      micTimeout = setTimeout(micStop, 24000);
+      micTimeout = setTimeout(() => micStop(true), cfg.manual_mic_seconds * 1000);
     }
   } catch (e) {
     recording = false;
@@ -343,6 +351,10 @@ askForm.addEventListener("submit", async (event) => {
   if (!cfg || !cfg.voice_configured || busy || recording) return;
   const text = questionInput.value.trim();
   if (!text) return;
+  if (text.split(/\s+/u).length > cfg.question_word_cap) {
+    setStatus(`Demo limit: ${cfg.question_word_cap.toLocaleString()} words per typed question. Shorten your question and try again.`, true);
+    return;
+  }
   initAudioPlayback();
   setControlsBusy(true);
   setStatus("Sending question…", false);
@@ -378,7 +390,9 @@ window.addEventListener("pagehide", () => resetSession());
   try {
     const r = await fetch("/api/config", { cache: "no-store" });
     cfg = await r.json();
-    if (cfg.voice_configured) {
+    if (cfg.status === "demo_closed") {
+      location.replace("/");
+    } else if (cfg.voice_configured) {
       setControlsBusy(false);
       setStatus("Ready. Type a question or tap Speak.", false);
     } else {

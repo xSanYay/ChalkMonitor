@@ -25,19 +25,53 @@ const api = {
   }),
 };
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function labelLines(label, width) {
+  const lines = [];
+  let line = "";
+  let size = 0;
+  for (const word of label.split(/\s+/u)) {
+    const letters = [...graphemes.segment(word)].map(({ segment }) => segment);
+    if (line && size + 1 + letters.length > width) {
+      lines.push(line);
+      line = "";
+      size = 0;
+    }
+    if (line) {
+      line += " ";
+      size++;
+    }
+    for (const letter of letters) {
+      if (size === width) {
+        lines.push(line);
+        line = "";
+        size = 0;
+      }
+      line += letter;
+      size++;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
 function drawNode({ x, y, label, shape, color }) {
   const [fill, stroke] = colors[color];
   const geometry = {
-    circle: svg`<circle r="32"/>`,
-    box: svg`<rect x="-60" y="-25" width="120" height="50" rx="12"/>`,
-    diamond: svg`<path d="M -60,0 0,-30 60,0 0,30 Z"/>`,
-    ellipse: svg`<ellipse rx="60" ry="25"/>`,
+    circle: svg`<circle r="36"/>`,
+    box: svg`<rect x="-70" y="-37" width="140" height="74" rx="14"/>`,
+    diamond: svg`<path d="M -70,0 0,-40 70,0 0,40 Z"/>`,
+    ellipse: svg`<ellipse rx="70" ry="36"/>`,
   };
-  const length = Array.from(label).length;
-  const fontSize = shape === "circle" ? Math.min(24, 62 / Math.max(1, length) * 1.6) : Math.min(20, 100 / Math.max(1, length) * 1.45);
+  const lines = labelLines(label, shape === "circle" ? 6 : shape === "diamond" ? 9 : 12);
+  const outside = lines.length > (shape === "box" ? 3 : 2);
+  const fontSize = [...graphemes.segment(label)].length <= 2 ? 24 : 16;
   return svg`<g transform="translate(${x} ${y})">
     <g fill=${fill} stroke=${stroke} stroke-width="2">${geometry[shape]}</g>
-    <text font-size=${fontSize} dominant-baseline="central">${label}</text>
+    <text font-size=${fontSize} dominant-baseline="central">
+      ${lines.map((line, index) => svg`<tspan x="0" y=${outside ? 56 + index * 18 : (index - (lines.length - 1) / 2) * 18}>${line}</tspan>`)}
+    </text>
   </g>`;
 }
 
@@ -47,10 +81,10 @@ function drawLink(link, source, target) {
   const length = Math.hypot(dx, dy);
   const ux = dx / length;
   const uy = dy / length;
-  const edge = target.shape === "circle" ? 32
-    : target.shape === "box" ? Math.min(60 / Math.abs(ux), 25 / Math.abs(uy))
-    : target.shape === "diamond" ? 1 / (Math.abs(ux) / 60 + Math.abs(uy) / 30)
-    : 1 / Math.hypot(ux / 60, uy / 25);
+  const edge = target.shape === "circle" ? 36
+    : target.shape === "box" ? Math.min(70 / Math.abs(ux), 37 / Math.abs(uy))
+    : target.shape === "diamond" ? 1 / (Math.abs(ux) / 70 + Math.abs(uy) / 40)
+    : 1 / Math.hypot(ux / 70, uy / 36);
   const tx = target.x - ux * Math.min(edge, length / 2);
   const ty = target.y - uy * Math.min(edge, length / 2);
   return svg`<g>
@@ -64,8 +98,8 @@ function drawLink(link, source, target) {
 class ConceptDiagram extends A2uiLitElement {
   api = api;
   static styles = css`
-    :host { display: block; border: 1px solid #dce3eb; border-radius: .85rem; background: #fcfdff; }
-    svg { display: block; width: 100%; max-height: 16rem; }
+    :host { display: block; overflow-x: auto; border: 1px solid #dce3eb; border-radius: .85rem; background: #fcfdff; }
+    svg { display: block; width: 100%; min-width: var(--diagram-min-width); }
     text { fill: #17212d; text-anchor: middle; font-weight: 650; }
     line, path { stroke-linecap: round; stroke-linejoin: round; }
     line, path:not(g[fill] path) { stroke: #536477; stroke-width: 2.5; fill: none; }
@@ -74,15 +108,29 @@ class ConceptDiagram extends A2uiLitElement {
 
   render() {
     const { label, nodes, links } = this.controller.props;
-    const positions = new Map(nodes.map((node) => [node.id, {
-      ...node, x: 70 + node.x * 4.6, y: 44 + node.y * 2.12,
-    }]));
+    const rows = nodes.map(({ y }) => y);
+    const horizontal = nodes.length > 1 && Math.max(...rows) - Math.min(...rows) <= 8;
+    const positioned = horizontal
+      ? [...nodes].sort((a, b) => a.x - b.x).map((node, index) => ({ ...node, x: index * 195, y: 0 }))
+      : nodes.map((node) => ({ ...node, x: node.x * 6, y: node.y * 3.6 }));
+    const positions = new Map(positioned.map((node) => [node.id, node]));
+    const xs = positioned.map(({ x }) => x);
+    const ys = positioned.map(({ y }) => y);
+    const left = Math.min(...xs) - 92;
+    const top = Math.min(...ys) - 56;
+    const width = Math.max(...xs) - left + 92;
+    const height = Math.max(...positioned.map(({ y, label, shape }) => {
+      const lines = labelLines(label, shape === "circle" ? 6 : shape === "diamond" ? 9 : 12);
+      const below = lines.length > (shape === "box" ? 3 : 2) ? 74 + (lines.length - 1) * 18 : 56;
+      return y + below;
+    })) - top;
     const description = [
       ...nodes.map((node) => node.label),
       ...links.map((link) => [positions.get(link.from).label, link.label || (link.style === "arrow" ? "→" : "–"),
         positions.get(link.to).label].join(" ")),
     ].join(". ");
-    return html`<svg viewBox="0 0 600 300" role="img" aria-label=${label}>
+    return html`<svg viewBox="${left} ${top} ${width} ${height}"
+      style="--diagram-min-width: ${Math.round(width * .78)}px" role="img" aria-label=${label}>
       <desc>${description}</desc>
       ${links.map((link) => drawLink(link, positions.get(link.from), positions.get(link.to)))}
       ${[...positions.values()].map(drawNode)}
