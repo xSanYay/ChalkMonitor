@@ -118,9 +118,26 @@ class FailingLiveSession:
 
 class LiveBridgeTest(unittest.TestCase):
     def setUp(self):
-        quota = patch.object(app, "reserve_session", return_value=True)
+        quota = patch.object(app, "sessions_started", 0)
         quota.start()
         self.addCleanup(quota.stop)
+
+    def test_session_cap_is_shared_and_checked_before_gemini_connects(self):
+        fake = FakeLiveSession()
+        env = {"K_SERVICE": "chalk-monitor", "GEMINI_API_KEY": "synthetic-test-only"}
+        with patch.dict(os.environ, env, clear=True), patch(
+            "google.genai.Client", return_value=SimpleNamespace(aio=SimpleNamespace(live=fake))
+        ) as provider, TestClient(app.app) as client:
+            for index in range(app.SESSION_CAP):
+                path = "/ws/voice" if index % 2 == 0 else "/ws/student"
+                with client.websocket_connect(path) as ws:
+                    ws.send_json({})
+                    self.assertEqual(ws.receive_json()["type"], "ready")
+            for path in ("/ws/voice", "/ws/student"):
+                with client.websocket_connect(path) as ws:
+                    ws.send_json({})
+                    self.assertIn("All 25 voice sessions", ws.receive_json()["message"])
+            self.assertEqual(provider.call_count, app.SESSION_CAP)
 
     def test_typed_spoken_followups_and_unrelated_topics_stay_on_selected_backend(self):
         fake = FakeLiveSession()

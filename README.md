@@ -47,9 +47,7 @@ export GOOGLE_CLOUD_LOCATION="asia-south1"
 
 - `GEMINI_BACKEND`: `developer`, `vertex`, or `auto` (default). When `auto` or unset, the server selects a backend only if **exactly one** configuration is usable; if both are configured, it requires an explicit `GEMINI_BACKEND` choice so billing is predictable.
 - `GEMINI_LIVE_MODEL`: Defaults to `gemini-3.8-live`. Override with any Gemini Live model supported by your selected backend.
-- The public demo allows **25 total Gemini Live session starts**, shared by Teacher and Student. A new session reserves a slot before Gemini connects, including upstream connection failures. Follow-ups within a session do not consume extra slots.
-- Local runs store the allowance in `voice-quota.sqlite3` next to the app. Set `CHALK_QUOTA_DB` to use a different SQLite file.
-- Cloud Run requires `CHALK_QUOTA_BUCKET`, the name of a private Cloud Storage bucket. Grant the runtime service account `roles/storage.objectUser` on that bucket so it can read and update `chalk-monitor/voice-sessions.txt`. Keep the counter outside any lifecycle rule that would delete it. The allowance survives scale-to-zero and redeploys and has no automatic reset. If storage is unavailable, the app refuses to open a paid session.
+- The demo allows **25 Gemini Live session starts per running server process**, shared by Teacher and Student. Follow-up questions in the same session do not count again. A Cloud Run restart or scale-to-zero resets the counter. Each instance has its own allowance, so this is a demo guardrail rather than a fixed budget.
 
 For source deployments, the Dockerfile builds the frontend. Pass `--clear-base-image` when switching an existing buildpack service to this Dockerfile.
 
